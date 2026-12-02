@@ -288,6 +288,11 @@ func resolvePingModelInfo(cfg config.Config, activeRole string) (provider.Info, 
 		info.Provider = providerName
 		info.Custom = baseURL != ""
 	}
+	if baseURL == "" && info.Provider == "openai" {
+		baseURL = cfg.ResolveBaseURLs()[info.Provider]
+		explicitBaseURL = baseURL != ""
+		info.Custom = explicitBaseURL
+	}
 	if err := provider.ValidateModel(info); err != nil {
 		return provider.Info{}, "", false, fmt.Errorf("model validation: %w", err)
 	}

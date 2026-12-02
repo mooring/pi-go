@@ -2814,12 +2814,12 @@ func (m *model) statusRenderInput() StatusRenderInput {
 
 // providerDisplayName returns the provider label shown in the status bar
 // and sidebar. When the configured provider is "openai" but the loaded
-// OPENAI_API_KEY is actually a codex ChatGPT OAuth token (a JWT with the
+// API key is a Codex ChatGPT OAuth token (a JWT with the
 // OpenAI auth claim), "codex" is shown instead so the user knows which
 // credential is active.
 func (m *model) providerDisplayName() string {
 	name := m.cfg.ProviderName
-	if strings.EqualFold(name, "openai") && auth.IsCodexOAuthToken(os.Getenv("OPENAI_API_KEY")) {
+	if strings.EqualFold(name, "openai") && auth.IsCodexOAuthToken(config.OpenAIAPIKeyFromEnv()) {
 		return "codex"
 	}
 	return name

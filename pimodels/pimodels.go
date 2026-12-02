@@ -22,10 +22,9 @@
 //
 // # API keys
 //
-// [New] reads the key from the provider's environment variable — OPENAI_API_KEY,
-// ANTHROPIC_API_KEY, GEMINI_API_KEY, AZUREOPENAI_API_KEY, or <PROVIDER>_API_KEY
-// for the rest. [WithAPIKey] overrides that. Providers that need no key, such as
-// a local Ollama, work with neither set.
+// [New] reads the key from the provider's environment variable. OpenAI checks
+// PI_API_KEY before OPENAI_API_KEY, and PI_BASE_URL before OPENAI_BASE_URL.
+// [WithAPIKey] and [WithBaseURL] override the environment.
 //
 // Nothing here reads pi-go's config file. [FromConfig] does, explicitly, for
 // embedders that want the same model a `pi` session would pick.
@@ -526,8 +525,8 @@ func ContextWindowFor(providerName, modelName string) int64 {
 	return provider.ContextWindowSizeFor(providerName, modelName)
 }
 
-// APIKeyEnvVar names the environment variable [New] reads a provider's key
-// from, so an embedder can report a missing credential precisely.
+// APIKeyEnvVar names the provider's conventional API key environment variable
+// for use in an embedder's missing credential message.
 func APIKeyEnvVar(providerName string) string {
 	return provider.APIKeyEnvVar(providerName)
 }
@@ -553,6 +552,9 @@ func newFromProviderInfo(ctx context.Context, info provider.Info, o options) (Mo
 	baseURL := o.baseURL
 	if baseURL == "" {
 		baseURL = info.BaseURL
+	}
+	if baseURL == "" && info.Provider == "openai" {
+		baseURL = config.OpenAIBaseURLFromEnv()
 	}
 
 	llmOpts := o.llm

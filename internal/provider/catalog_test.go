@@ -343,6 +343,7 @@ func TestRefreshCatalogWriteFailure(t *testing.T) {
 // and that an unlisted provider yields "" so ValidateModel skips the refresh
 // instead of firing a keyless request.
 func TestAPIKeyForProvider(t *testing.T) {
+	t.Setenv("PI_API_KEY", "")
 	for _, tc := range []struct{ provider, env string }{
 		{"anthropic", "ANTHROPIC_API_KEY"},
 		{"openai", "OPENAI_API_KEY"},
@@ -370,6 +371,7 @@ func TestAPIKeyForProvider(t *testing.T) {
 // pointed pi at a gateway, which answers 401 and turns a valid model into
 // "unknown".
 func TestBaseURLForProvider(t *testing.T) {
+	t.Setenv("PI_BASE_URL", "")
 	for _, tc := range []struct{ provider, env string }{
 		{"anthropic", "ANTHROPIC_BASE_URL"},
 		{"openai", "OPENAI_BASE_URL"},

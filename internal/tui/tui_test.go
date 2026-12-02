@@ -1597,6 +1597,7 @@ func TestProviderDisplayName_CodexOAuthTokenRelabelsOpenAI(t *testing.T) {
 	payload := "eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjdC0xIn19"
 	jwt := header + "." + payload + ".sig"
 
+	t.Setenv("PI_API_KEY", "")
 	t.Setenv("OPENAI_API_KEY", jwt)
 	m := &model{cfg: Config{ProviderName: "openai", ModelName: "gpt-5"}}
 	if got := m.providerDisplayName(); got != "codex" {
@@ -1605,6 +1606,7 @@ func TestProviderDisplayName_CodexOAuthTokenRelabelsOpenAI(t *testing.T) {
 }
 
 func TestProviderDisplayName_PlainAPIKeyStaysOpenAI(t *testing.T) {
+	t.Setenv("PI_API_KEY", "")
 	t.Setenv("OPENAI_API_KEY", "sk-proj-abcdef")
 	m := &model{cfg: Config{ProviderName: "openai", ModelName: "gpt-5"}}
 	if got := m.providerDisplayName(); got != "openai" {

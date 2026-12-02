@@ -733,7 +733,6 @@ func APIKeys() map[string]string {
 	keys := make(map[string]string)
 	envVars := map[string][]string{
 		"anthropic":    {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"},
-		"openai":       {"OPENAI_API_KEY"},
 		"azure":        {"AZUREOPENAI_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_API_KEY"},
 		"gemini":       {"GEMINI_API_KEY", "GOOGLE_API_KEY"},
 		"mistral":      {"MISTRAL_API_KEY"},
@@ -754,17 +753,17 @@ func APIKeys() map[string]string {
 			}
 		}
 	}
+	if key := OpenAIAPIKeyFromEnv(); key != "" {
+		keys["openai"] = key
+	}
 	return keys
 }
 
 // BaseURLs returns provider base URLs from environment variables.
-// Supports ANTHROPIC_BASE_URL (Ollama compatibility), OPENAI_BASE_URL,
-// GEMINI_BASE_URL, and OLLAMA_HOST (Ollama server address override).
 func BaseURLs() map[string]string {
 	urls := make(map[string]string)
 	envVars := map[string]string{
 		"anthropic":    "ANTHROPIC_BASE_URL",
-		"openai":       "OPENAI_BASE_URL",
 		"gemini":       "GEMINI_BASE_URL",
 		"mistral":      "MISTRAL_BASE_URL",
 		"xai":          "XAI_BASE_URL",
@@ -778,6 +777,9 @@ func BaseURLs() map[string]string {
 		if val := os.Getenv(envVar); val != "" {
 			urls[provider] = val
 		}
+	}
+	if url := OpenAIBaseURLFromEnv(); url != "" {
+		urls["openai"] = url
 	}
 	return urls
 }

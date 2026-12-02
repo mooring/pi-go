@@ -48,7 +48,7 @@ provider handling to become a breaking change to the agent API.
 
 | Provider | Variable |
 |---|---|
-| openai | `OPENAI_API_KEY` |
+| openai | `PI_API_KEY`, then `OPENAI_API_KEY` |
 | anthropic | `ANTHROPIC_API_KEY` |
 | gemini | `GEMINI_API_KEY` |
 | azure | `AZUREOPENAI_API_KEY` |

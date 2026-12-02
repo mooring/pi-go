@@ -221,6 +221,7 @@ func TestLoadFile_LegacyDefaultModel(t *testing.T) {
 
 func TestAPIKeys(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+	t.Setenv("PI_API_KEY", "")
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("AZUREOPENAI_API_KEY", "azure-test-key")
 	t.Setenv("AZURE_OPENAI_API_KEY", "")
@@ -252,6 +253,7 @@ func TestAPIKeys(t *testing.T) {
 
 func TestBaseURLs(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "http://localhost:11434")
+	t.Setenv("PI_BASE_URL", "")
 	t.Setenv("OPENAI_BASE_URL", "")
 	t.Setenv("GEMINI_BASE_URL", "http://localhost:8080")
 	t.Setenv("OPENCODE_BASE_URL", "http://localhost:9999")

@@ -152,6 +152,9 @@ startup. Precedence, highest first:
 
 The base URL follows the model: `PI_BASE_URL` / `--url` apply to whichever model wins,
 and the ModelConfig's own endpoint is used only when the model came from the ModelConfig.
+For OpenAI models without an endpoint from these sources, the runtime also checks
+`OPENAI_BASE_URL`. It reads the OpenAI key from `PI_API_KEY`, falling back to
+`OPENAI_API_KEY` when empty.
 The winning source, model and base URL are written to `~/.pi-go/sessions/a2a-server.err.log`
 (never headers or keys).
 

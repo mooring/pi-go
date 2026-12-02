@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dimetron/pi-go/internal/auth"
+	"github.com/dimetron/pi-go/internal/config"
 	"github.com/dimetron/pi-go/internal/httplog"
 	"github.com/dimetron/pi-go/internal/ratelimit"
 
@@ -446,15 +447,14 @@ func matchPrefix(prefixes []string, lower string) bool {
 	return false
 }
 
-// apiKeyForProvider returns the API key for a provider from the conventional
-// env var, without importing internal/config (which would risk an import
-// cycle). Only providers that support /v1/models are listed.
+// apiKeyForProvider returns the API key from the environment for providers
+// that support a catalog refresh.
 func apiKeyForProvider(p string) string {
 	switch p {
 	case "anthropic":
 		return os.Getenv("ANTHROPIC_API_KEY")
 	case "openai":
-		return os.Getenv("OPENAI_API_KEY")
+		return APIKeyFromEnv(p)
 	case "gemini":
 		return os.Getenv("GEMINI_API_KEY")
 	case "mistral":
@@ -473,14 +473,13 @@ func apiKeyForProvider(p string) string {
 // from the same env vars config.BaseURLs reads. Without it a validation refresh
 // would go to the vendor's public API even for a user who has pointed pi at a
 // gateway, which answers 401 and turns a valid model into "unknown". Empty
-// means "use the provider default"; internal/config is not imported here
-// because that would be an import cycle.
+// means "use the provider default".
 func baseURLForProvider(p string) string {
 	switch p {
 	case "anthropic":
 		return os.Getenv("ANTHROPIC_BASE_URL")
 	case "openai":
-		return os.Getenv("OPENAI_BASE_URL")
+		return config.OpenAIBaseURLFromEnv()
 	case "gemini":
 		return os.Getenv("GEMINI_BASE_URL")
 	case "mistral":
@@ -834,11 +833,7 @@ func fillThinkingLevel(opts *LLMOptions, thinkingLevel string) {
 	}
 }
 
-// APIKeyEnvVar returns the environment variable a provider's key is read from.
-//
-// Kept here rather than in a front-end so every caller — the CLI, the public
-// pimodels package, ping — agrees on where a key comes from. A second copy of
-// this mapping is how "works in the CLI, not when embedded" bugs start.
+// APIKeyEnvVar returns the conventional environment variable for a provider's key.
 func APIKeyEnvVar(providerName string) string {
 	switch providerName {
 	case "anthropic":
@@ -858,5 +853,8 @@ func APIKeyEnvVar(providerName string) string {
 // Providers that need no key (ollama on localhost) are fine with the empty
 // string; the provider constructors decide, not this helper.
 func APIKeyFromEnv(providerName string) string {
+	if providerName == "openai" {
+		return config.OpenAIAPIKeyFromEnv()
+	}
 	return os.Getenv(APIKeyEnvVar(providerName))
 }

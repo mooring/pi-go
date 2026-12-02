@@ -39,9 +39,7 @@ func isolateRunModelListEnv(t *testing.T) {
 	t.Helper()
 	testenv.SetHome(t, t.TempDir())
 	// Clear system-level credentials that may leak through loadDotEnv or
-	// config.APIKeys/BaseURLs lookups. Do NOT clear vars the caller may have
-	// already set; we clear here only the unprefixed "real machine" sources
-	// that we know about.
+	// config.APIKeys/BaseURLs lookups.
 	//
 	// Every entry in allProviders needs its key and base-URL vars listed here.
 	// The no-args path queries any provider with either one set, so a var left
@@ -58,6 +56,7 @@ func isolateRunModelListEnv(t *testing.T) {
 		"ANTHROPIC_BASE_URL", "GEMINI_BASE_URL", "MISTRAL_BASE_URL",
 		"XAI_BASE_URL",
 		"OLLAMA_HOST",
+		"PI_API_KEY", "PI_BASE_URL",
 		"OPENAI_API_KEY", "OPENAI_BASE_URL",
 		"OPENROUTER_API_KEY", "OPENROUTER_BASE_URL",
 		"AGENTGATEWAY_API_KEY", "AGENTGATEWAY_BASE_URL",
@@ -593,6 +592,46 @@ func TestRunModelList_NoArgs_EnvBaseURL(t *testing.T) {
 	}
 	if !strings.Contains(out, "openai (1 models)") {
 		t.Errorf("expected openai header in output: %s", out)
+	}
+}
+
+func TestRunModelList_OpenAIEnvironmentPrecedence(t *testing.T) {
+	isolateRunModelListEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("Authorization")
+		if (r.URL.Path != "/pi/v1/models" || key != "Bearer pi-key") &&
+			(r.URL.Path != "/openai/v1/models" || key != "Bearer openai-key") {
+			http.Error(w, "unexpected OpenAI endpoint or credential", http.StatusUnauthorized)
+			return
+		}
+		id := "gpt-5.5-openai"
+		if r.URL.Path == "/pi/v1/models" {
+			id = "gpt-5.5-pi"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": id}}})
+	}))
+	defer srv.Close()
+
+	t.Setenv("OPENAI_API_KEY", "openai-key")
+	t.Setenv("OPENAI_BASE_URL", srv.URL+"/openai/v1")
+
+	for _, tc := range []struct {
+		name, piKey, piURL, wantModel string
+	}{
+		{"PI variables", "pi-key", srv.URL + "/pi/v1", "gpt-5.5-pi"},
+		{"OpenAI fallback", "", "", "gpt-5.5-openai"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PI_API_KEY", tc.piKey)
+			t.Setenv("PI_BASE_URL", tc.piURL)
+			out, err := runModelListCapture(t, "openai")
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if !strings.Contains(out, tc.wantModel) {
+				t.Fatalf("model list missing %s: %s", tc.wantModel, out)
+			}
+		})
 	}
 }
 

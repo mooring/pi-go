@@ -1,10 +1,21 @@
 package config
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+// OpenAIAPIKeyFromEnv reads the OpenAI key from PI_API_KEY, then OPENAI_API_KEY.
+func OpenAIAPIKeyFromEnv() string {
+	return cmp.Or(os.Getenv("PI_API_KEY"), os.Getenv("OPENAI_API_KEY"))
+}
+
+// OpenAIBaseURLFromEnv reads the OpenAI endpoint from PI_BASE_URL, then OPENAI_BASE_URL.
+func OpenAIBaseURLFromEnv() string {
+	return cmp.Or(os.Getenv("PI_BASE_URL"), os.Getenv("OPENAI_BASE_URL"))
+}
 
 // LookupEnv resolves one setting from the process environment and from the
 // .env files pi already reads, returning the value and where it came from.
