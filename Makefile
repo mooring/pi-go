@@ -1,4 +1,4 @@
-.PHONY: vulncheck build install test test-unit test-integration test-e2e test-all test-coverage test-ollama test-gateway-routes check-cve scan sbom lint vet e2e clean sandbox-run sandbox-log eval-run eval-pin eval-judge eval-tools eval-tools-judge record-pgo cache-clean hooks fetch-models fetch-modelsdev-pricing fetch-ollama-pricing generate-models-md
+.PHONY: vulncheck build install uninstall test test-unit test-integration test-e2e test-all test-coverage test-ollama test-gateway-routes check-cve scan sbom lint vet e2e clean sandbox-run sandbox-log eval-run eval-pin eval-judge eval-tools eval-tools-judge record-pgo cache-clean hooks fetch-models fetch-modelsdev-pricing fetch-ollama-pricing generate-models-md
 
 # No GOEXPERIMENT=simd: Go 1.27 changed the simd/archsimd intrinsics API, and
 # gomlx/compute's amd64 matmul kernels (gated on
@@ -32,12 +32,23 @@ cache-clean:
 	@golangci-lint cache clean 2>/dev/null || true
 	@echo "golangci-lint cache cleaned"
 
-# Install onto PATH, i.e. $(go env GOBIN) or $GOPATH/bin. This used to be a bare
-# `install: build`, which has no recipe — it dropped the binaries in the repo
-# root and left nothing on PATH, so `pi` was never a command anywhere.
-install:
-	go install $(GO_BUILD_FLAGS) -ldflags "$(GO_LDFLAGS)" ./cmd/pi
-	go install $(GO_BUILD_FLAGS) ./cmd/pi-sandbox
+# Install onto PATH under /usr/local/bin by default, so `pi` is a command
+# everywhere, not just in the repo root. Override the destination with
+# PREFIX (default /usr/local), BINDIR (default $(PREFIX)/bin), or DESTDIR
+# for staged installs: `make install PREFIX=$HOME/.local`,
+# `make install DESTDIR=/tmp/stage`. Writing to /usr/local/bin usually
+# needs sudo: `sudo make install`.
+PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
+
+install: build
+	install -d $(DESTDIR)$(BINDIR)
+	install -m 0755 pi pi-sandbox $(DESTDIR)$(BINDIR)/
+	@echo "installed pi and pi-sandbox to $(DESTDIR)$(BINDIR)"
+
+uninstall:
+	rm -f $(DESTDIR)$(BINDIR)/pi $(DESTDIR)$(BINDIR)/pi-sandbox
+	@echo "removed pi and pi-sandbox from $(DESTDIR)$(BINDIR)"
 
 # hooks: point core.hooksPath at the versioned .githooks/ directory.
 #
