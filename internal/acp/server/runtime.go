@@ -236,8 +236,8 @@ func initPiSessionState(ctx context.Context, rt RuntimeConfig, turn PromptTurn) 
 //
 // Compaction rewrites the persisted transcript, so it needs the file-backed
 // session service. Under an in-memory service there is no stored history to
-// rewrite and the hook is left off; BuildHook returns nil for that, and for a
-// tracker that never learned the model's context window.
+// rewrite and the hooks are left off; Install declines for that, and for a
+// disabled config.
 func installAutoCompact(
 	ctx context.Context,
 	rt RuntimeConfig,
@@ -247,7 +247,7 @@ func installAutoCompact(
 	tracker *guardrail.Tracker,
 ) {
 	svc, _ := rt.SessionService.(*pisession.FileService)
-	hook := autocompact.BuildHook(autocompact.Deps{
+	autocompact.Install(ag, autocompact.Deps{
 		SessionSvc:    svc,
 		Tracker:       tracker,
 		Cfg:           autocompact.ConfigFrom(cfg),
@@ -259,9 +259,6 @@ func installAutoCompact(
 			slog.InfoContext(ctx, "acp-server: auto-compact", "outcome", msg)
 		},
 	})
-	if hook != nil {
-		ag.SetPreTurnHook(hook)
-	}
 }
 
 // openPiSession settles the ADK session a turn runs in and reports whether it

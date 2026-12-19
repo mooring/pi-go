@@ -255,3 +255,35 @@ func TestAdvanceToCleanBoundary_NoOrphansUnchanged(t *testing.T) {
 		t.Errorf("splitIdx = %d, want 1 (no orphans to fix)", got)
 	}
 }
+
+// ForceAutoCompact is the recovery path after the provider has already
+// rejected a request for size: the tracker's estimate said the session fit,
+// the provider disagreed, so thresholds must not veto the compaction.
+func TestForceAutoCompactIgnoresThresholds(t *testing.T) {
+	body := strings.Repeat("e", shedMinBytes*3)
+	svc, id := newAutoCompactSession(t, []*session.Event{
+		userEvent("first ask"),
+		toolResultEvent("read", "/a.go", body),
+		toolResultEvent("read", "/b.go", body),
+		userEvent("second ask"),
+		toolResultEvent("read", "/c.go", body),
+	})
+
+	cfg := DefaultAutoCompactConfig()
+	cfg.KeepRecentEvents = 1
+	summarizer := func(events []*session.Event) (string, error) {
+		return "forced handoff summary", nil
+	}
+
+	// Window far larger than the transcript: Decide would say none.
+	out, err := svc.ForceAutoCompact(id, "pi-go", "local", 10_000_000, cfg, summarizer)
+	if err != nil {
+		t.Fatalf("ForceAutoCompact: %v", err)
+	}
+	if out.Action != CompactionSummarize {
+		t.Fatalf("Action = %v, want summarize", out.Action)
+	}
+	if out.TokensAfter >= out.TokensBefore {
+		t.Errorf("forced compaction reclaimed nothing: %d → %d", out.TokensBefore, out.TokensAfter)
+	}
+}

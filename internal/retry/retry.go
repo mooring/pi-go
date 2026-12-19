@@ -89,20 +89,54 @@ var terminalPatterns = []string{
 	"invalid_request_error",
 	"not found",
 
-	// The request is structurally too large for the model. Nothing about waiting
-	// clears this: the same bytes produce the same rejection. It has to match
-	// before the status-code patterns, which is why it lives here — a context
-	// error routinely carries a 500, and the token counts in the message
-	// themselves ("19500 for the system prompt") contain the substring "500",
-	// so a transient match on the number would spend the whole backoff on a
-	// failure that cannot recover.
-	"context window",
-	"maximum allowed is",
-	"exceeded the model's context",
-	"maximum context length",
-
 	// The sandbox denying the dial. Retrying re-denies it.
 	"operation not permitted",
+}
+
+// contextLengthPatterns are the provider wordings for "the request does not
+// fit the model's context window". They are terminal for an identical
+// retry — the same bytes produce the same rejection — but recoverable by
+// compacting the transcript first, which is why they are classified apart
+// from the rest of terminalPatterns: the agent layer matches them with
+// IsContextLength, force-compacts, and resumes the turn.
+//
+// The match has to beat the status-code patterns: a context error routinely
+// carries a 500, and the token counts in the message themselves ("19500 for
+// the system prompt") contain the substring "500", so a transient match on
+// the number would spend the whole backoff on a failure that cannot recover
+// unchanged.
+var contextLengthPatterns = []string{
+	// OpenAI's code, and its prose.
+	"context_length_exceeded",
+	"maximum context length",
+	// llama.cpp's OpenAI-compatible server, the local-model path: a 400
+	// whose type is exceed_context_size_error and whose message names the
+	// available context size. This wording matched nothing before, so a
+	// long local session ended at the window instead of compacting.
+	"exceed_context_size",
+	"available context size",
+	// Anthropic.
+	"prompt is too long",
+	// Gemini.
+	"exceeded the model's context",
+	"exceeds the maximum number of tokens allowed",
+	"input token count exceeds",
+	// fm serve and friends.
+	"token context window",
+	"context window exceeded",
+	"exceeds the context window",
+	"maximum allowed is",
+}
+
+// IsContextLength reports whether err is a provider rejecting the request
+// for exceeding the model's context window. Unlike the other terminal
+// failures, this one is recoverable — by compacting the transcript and
+// resuming — so callers that can compact should check it before giving up.
+func IsContextLength(err error) bool {
+	if err == nil {
+		return false
+	}
+	return containsAny(strings.ToLower(err.Error()), contextLengthPatterns)
 }
 
 // transientPatterns are failures that a later identical request may survive.
@@ -164,6 +198,12 @@ func IsTerminal(err error) bool {
 	if err == nil {
 		return false
 	}
+	// A context overflow recurs identically however long the caller waits;
+	// only a smaller request clears it, so it is terminal even if the
+	// message happens to carry a retry hint.
+	if IsContextLength(err) {
+		return true
+	}
 	// A server-supplied retry window means the failure clears when the window
 	// reopens, so it is not terminal even when the prose otherwise reads like
 	// quota exhaustion (see IsTransient for why that happens).
@@ -179,6 +219,12 @@ func IsTransient(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
+
+	// A context overflow is never worth an identical retry, retry hint or
+	// not: the request has to shrink first (see IsContextLength).
+	if IsContextLength(err) {
+		return false
+	}
 
 	// A server-supplied retry window wins over everything else. Providers only
 	// name a window ("retry in 59s", "retryDelay:59s") for failures that clear

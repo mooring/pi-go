@@ -970,9 +970,10 @@ func runNonInteractive(
 	}
 
 	// Two-stage auto-compaction: shed superseded tool results at the lower
-	// threshold, summarize at the upper one. Installed as a pre-turn hook so it
-	// only ever rewrites history between turns.
-	if hook := autocompact.BuildHook(autocompact.Deps{
+	// threshold, summarize at the upper one, checked before each turn; and
+	// force-compact + resume when a turn outgrows the window mid-flight, so
+	// print mode does not simply exit at the context limit.
+	autocompact.Install(ag, autocompact.Deps{
 		SessionSvc:    sessionSvc,
 		Tracker:       tokenTracker,
 		Deduper:       resultDeduper,
@@ -980,9 +981,7 @@ func runNonInteractive(
 		Log:           sessionLog,
 		SummarizerLLM: llm,
 		Notify:        func(msg string) { fmt.Fprintf(os.Stderr, "pi-go: %s\n", msg) },
-	}); hook != nil {
-		ag.SetPreTurnHook(hook)
-	}
+	})
 
 	// Capture ACP subagent events (claude, gemini) under the session dir.
 	orch.SetACPLogPath(filepath.Join(sessionsPath, sessionID, "acp.jsonl"))

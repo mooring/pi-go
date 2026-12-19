@@ -69,6 +69,58 @@ func (s *FileService) AutoCompact(
 	if action == CompactionNone {
 		return AutoCompactOutcome{Action: CompactionNone}, nil
 	}
+	return s.autoCompact(sessionID, appName, userID, action, false, cfg, summarizer)
+}
+
+// ForceAutoCompact runs the summarize stage regardless of the thresholds.
+//
+// It is the recovery path after the provider has already rejected a request
+// for exceeding the context window: the tracker's estimate said the session
+// fit and the provider disagreed — a single turn's tool calls outgrew the
+// window between pre-turn checks, the estimate undercounted, or the window
+// is shared with another request — so Decide must not veto the compaction
+// that is the only way the turn can continue. An unknown windowSize does
+// not disable it either, for the same reason: the overflow is proven, not
+// guessed.
+//
+// If the rebuilt transcript still estimates over 70% of a known window, a
+// second pass runs with a shorter kept tail and fewer kept user messages:
+// the tail alone can exceed the window when the last tool results are huge,
+// and reporting success then would just earn the same rejection again.
+func (s *FileService) ForceAutoCompact(
+	sessionID, appName, userID string,
+	windowSize int64,
+	cfg AutoCompactConfig,
+	summarizer Summarizer,
+) (AutoCompactOutcome, error) {
+	outcome, err := s.autoCompact(sessionID, appName, userID, CompactionSummarize, true, cfg, summarizer)
+	if err != nil || outcome.Action == CompactionNone || windowSize <= 0 {
+		return outcome, err
+	}
+	if int64(outcome.TokensAfter) <= windowSize*70/100 {
+		return outcome, nil
+	}
+	tighter := cfg
+	tighter.KeepRecentEvents = 2
+	tighter.KeepUserMessageTokens = max(1, cfg.normalize().KeepUserMessageTokens/4)
+	second, err := s.autoCompact(sessionID, appName, userID, CompactionSummarize, true, tighter, summarizer)
+	if err != nil || second.Action == CompactionNone {
+		// The first pass already reclaimed what it could; a failed or
+		// empty second pass must not turn that into a recovery failure.
+		return outcome, nil
+	}
+	second.TokensBefore = outcome.TokensBefore
+	second.EventsDropped += outcome.EventsDropped
+	return second, nil
+}
+
+func (s *FileService) autoCompact(
+	sessionID, appName, userID string,
+	action CompactionAction,
+	forced bool,
+	cfg AutoCompactConfig,
+	summarizer Summarizer,
+) (AutoCompactOutcome, error) {
 	n := cfg.normalize()
 
 	s.mu.Lock()
@@ -108,6 +160,13 @@ func (s *FileService) AutoCompact(
 		// Everything except the tail is handed to the summarizer; the rebuild
 		// then decides what survives verbatim.
 		splitIdx := len(sess.events) - n.KeepRecentEvents
+		if splitIdx <= 0 && forced && len(sess.events) > 2 {
+			// The kept tail alone is the whole transcript — a handful of
+			// huge tool results can do that. A forced compaction that
+			// keeps everything reclaims nothing, so keep only the newer
+			// half verbatim and summarize the rest.
+			splitIdx = len(sess.events) / 2
+		}
 		if splitIdx <= 0 {
 			outcome.Action = CompactionNone
 			outcome.TokensAfter = outcome.TokensBefore

@@ -374,11 +374,12 @@ func deferredInit(
 	// Store session ID for resume hint on exit.
 	res.sessionID = sessionID
 
-	// Two-stage auto-compaction, installed as a pre-turn hook so history is
-	// only ever rewritten between turns. It shares the caller's notice channel
-	// — a buffered, non-blocking send, so a compaction notice never blocks the
-	// turn if the TUI is momentarily busy.
-	if hook := autocompact.BuildHook(autocompact.Deps{
+	// Two-stage auto-compaction, checked before each turn, plus
+	// force-compact + resume when a turn outgrows the window mid-flight.
+	// It shares the caller's notice channel — a buffered, non-blocking
+	// send, so a compaction notice never blocks the turn if the TUI is
+	// momentarily busy.
+	autocompact.Install(ag, autocompact.Deps{
 		SessionSvc:    sessionSvc,
 		Tracker:       tokenTracker,
 		Deduper:       cbs.deduper,
@@ -391,9 +392,7 @@ func deferredInit(
 			default:
 			}
 		},
-	}); hook != nil {
-		ag.SetPreTurnHook(hook)
-	}
+	})
 
 	// Capture ACP subagent events (claude, gemini) under the session dir.
 	res.orch.SetACPLogPath(filepath.Join(sessionsPath, sessionID, "acp.jsonl"))

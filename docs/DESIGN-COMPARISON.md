@@ -226,9 +226,14 @@ tool-call custom rendering.
   are neither absolute nor per-model, and they are configured as a single
   global `autoCompact` block even though the context window itself resolves
   per-model from the embedded catalog (`provider.ContextWindowSizeFor`).
-  Auto-compaction also disables itself when the window is unknown — `Decide`
-  returns no action for `windowSize <= 0`, so a model with no catalog entry and
-  no `contextWindow` override never compacts. A per-model window override on
+  The thresholds are checked before each turn, so a single turn whose tool
+  calls outgrow the window mid-flight is caught by the recovery path instead:
+  when the provider rejects a request for exceeding the context window
+  (including llama.cpp's `exceed_context_size_error`), the session is
+  force-compacted and the turn resumes in place, bounded to two recoveries.
+  The threshold check disables itself when the window is unknown — `Decide`
+  returns no action for `windowSize <= 0` — but recovery still force-compacts
+  then, because the provider's rejection proves the overflow. A per-model window override on
   `/model` switch is a further reason to key these thresholds by model.
 
 **Missing in Go:** session DAG/tree navigation, branch summarization,

@@ -413,6 +413,10 @@ type Agent struct {
 	// only safe moment: rewriting history mid-turn would orphan a tool call
 	// from its result.
 	preTurn PreTurnHook
+
+	// contextRecovery force-compacts and resumes a turn the provider cut
+	// short for exceeding the context window. See context_recovery.go.
+	contextRecovery ContextRecoveryHook
 }
 
 // PreTurnHook runs before a turn is dispatched to the runner. Returning an
@@ -826,28 +830,47 @@ func (a *Agent) SetSessionTitle(sessionID, title string) error {
 // Run sends a user message and returns an iterator over agent events.
 // The caller should iterate over the returned sequence to process events.
 func (a *Agent) Run(ctx context.Context, sessionID string, userMessage string) iter.Seq2[*session.Event, error] {
-	if err := a.runPreTurn(ctx, sessionID); err != nil {
-		return failedRun(err)
-	}
-	if err := a.repairDanglingCalls(ctx, sessionID); err != nil {
-		return failedRun(err)
-	}
-	msg := genai.NewContentFromText(userMessage, genai.RoleUser)
-	return a.runner.Run(ctx, DefaultUserID, sessionID, msg, adkagent.RunConfig{})
+	return a.run(ctx, sessionID, userMessage, adkagent.RunConfig{})
 }
 
 // RunStreaming sends a user message with SSE streaming enabled.
 func (a *Agent) RunStreaming(ctx context.Context, sessionID string, userMessage string) iter.Seq2[*session.Event, error] {
+	return a.run(ctx, sessionID, userMessage, adkagent.RunConfig{
+		StreamingMode: adkagent.StreamingModeSSE,
+	})
+}
+
+// run dispatches one turn, wrapped in context-overflow recovery: a turn
+// that outgrows the window mid-flight is compacted and resumed in the same
+// session instead of ending the run. The pre-turn hook still runs first,
+// so the common case compacts before the provider ever has to refuse.
+func (a *Agent) run(ctx context.Context, sessionID, userMessage string, cfg adkagent.RunConfig) iter.Seq2[*session.Event, error] {
 	if err := a.runPreTurn(ctx, sessionID); err != nil {
 		return failedRun(err)
 	}
 	if err := a.repairDanglingCalls(ctx, sessionID); err != nil {
 		return failedRun(err)
 	}
-	msg := genai.NewContentFromText(userMessage, genai.RoleUser)
-	return a.runner.Run(ctx, DefaultUserID, sessionID, msg, adkagent.RunConfig{
-		StreamingMode: adkagent.StreamingModeSSE,
-	})
+	runFn := func(prompt string) iter.Seq2[*session.Event, error] {
+		msg := genai.NewContentFromText(prompt, genai.RoleUser)
+		return a.runner.Run(ctx, DefaultUserID, sessionID, msg, cfg)
+	}
+	if a.contextRecovery == nil {
+		return runFn(userMessage)
+	}
+	recoverFn := func() (bool, error) {
+		reclaimed, err := a.contextRecovery(ctx, sessionID)
+		if err != nil || !reclaimed {
+			return reclaimed, err
+		}
+		// The failed attempt may have left a call without its response;
+		// close it before the resumed run builds its next request.
+		if err := a.repairDanglingCalls(ctx, sessionID); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return recoverContextRun(runFn, userMessage, recoverFn)
 }
 
 // failedRun returns a single-error sequence, so a pre-turn failure surfaces

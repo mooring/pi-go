@@ -566,3 +566,88 @@ func mustEnabled(c pisession.AutoCompactConfig) pisession.AutoCompactConfig {
 	c.Enabled = true
 	return c
 }
+
+// TestRecoveryHookForceCompactsBelowThreshold covers the mid-turn overflow:
+// the tracker reads far below every threshold — the turn grew past the
+// window after the pre-turn check — yet the provider rejected the request,
+// so the recovery hook must compact anyway and say so.
+func TestRecoveryHookForceCompactsBelowThreshold(t *testing.T) {
+	t.Parallel()
+
+	svc, err := pisession.NewFileService(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewFileService: %v", err)
+	}
+	id := seedCompactableSession(t, svc)
+
+	meter := NewMeter()
+	meter.SetContextWindowSize(262_144)
+	meter.Observe(20_000)
+	meter.Observe(40_000) // body far below the shed threshold
+
+	cfg := mustEnabled(pisession.DefaultAutoCompactConfig())
+	cfg.KeepRecentEvents = 2
+
+	var notices []string
+	hook := BuildRecoveryHook(Deps{
+		SessionSvc: svc,
+		Tracker:    meter,
+		Deduper:    tools.NewResultDeduper(),
+		Cfg:        cfg,
+		Notify:     func(m string) { notices = append(notices, m) },
+	})
+	if hook == nil {
+		t.Fatal("BuildRecoveryHook returned nil for a fully-wired Deps")
+	}
+
+	reclaimed, err := hook(t.Context(), id)
+	if err != nil {
+		t.Fatalf("recovery hook: %v", err)
+	}
+	if !reclaimed {
+		t.Fatal("reclaimed = false, want the forced compaction to report success")
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "Context window exceeded") {
+		t.Errorf("notices = %q, want one naming the overflow recovery", notices)
+	}
+}
+
+// TestInstallWiresBothHooks covers the entry-point contract: Install sets
+// the pre-turn check and the overflow recovery together, or neither.
+func TestInstallWiresBothHooks(t *testing.T) {
+	t.Parallel()
+
+	svc, err := pisession.NewFileService(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewFileService: %v", err)
+	}
+	ag, err := agent.New(agent.Config{Model: &stubLLM{}})
+	if err != nil {
+		t.Fatalf("agent.New: %v", err)
+	}
+
+	deps := Deps{
+		SessionSvc: svc,
+		Tracker:    NewMeter(),
+		Cfg:        mustEnabled(pisession.DefaultAutoCompactConfig()),
+	}
+	if !Install(ag, deps) {
+		t.Fatal("Install = false for a fully-wired Deps")
+	}
+	if !ag.HasPreTurnHook() || !ag.HasContextRecoveryHook() {
+		t.Errorf("pre-turn = %v, recovery = %v; want both installed",
+			ag.HasPreTurnHook(), ag.HasContextRecoveryHook())
+	}
+
+	ag2, err := agent.New(agent.Config{Model: &stubLLM{}})
+	if err != nil {
+		t.Fatalf("agent.New: %v", err)
+	}
+	deps.Cfg.Enabled = false
+	if Install(ag2, deps) {
+		t.Error("Install = true with compaction disabled, want false")
+	}
+	if ag2.HasPreTurnHook() || ag2.HasContextRecoveryHook() {
+		t.Error("disabled compaction must install neither hook")
+	}
+}

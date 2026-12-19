@@ -200,7 +200,7 @@ func New(ctx context.Context, opts ...Option) (*Agent, error) {
 	// The summarizer defaults to the session model. An embedder can hand over a
 	// cheaper one: summarizing a transcript is a different job from the
 	// conversation itself, and often a better one for a small model.
-	if hook := autocompact.BuildHook(autocompact.Deps{
+	autocompact.Install(inner, autocompact.Deps{
 		SessionSvc:    sessionSvc,
 		Tracker:       contextMeter,
 		Deduper:       resultDeduper,
@@ -211,9 +211,7 @@ func New(ctx context.Context, opts ...Option) (*Agent, error) {
 		// one, and otherwise in the session log — never on stdout, which would
 		// be output it never asked for.
 		Notify: o.compactNotify,
-	}); hook != nil {
-		inner.SetPreTurnHook(hook)
-	}
+	})
 	a.onNewSession = func(sessionID string) {
 		rt.orch.SetACPLogPath(filepath.Join(sessionDir, sessionID, "acp.jsonl"))
 	}
