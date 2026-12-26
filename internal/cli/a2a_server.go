@@ -65,6 +65,23 @@ func runA2AServer(cmd *cobra.Command, _ []string) error {
 		logger = slog.New(&logHandler{f: f})
 	}
 
+	// kagent v1.1 delivers the compiled agent configuration as a bundle the
+	// runtime fetches, not as an environment variable. Load it before anything
+	// reads the configuration: the model, the template's prompt and its MCP
+	// servers all come from it. Failing here fails the golden build, which the
+	// controller reports and retries; serving without it would look healthy
+	// and run the wrong prompt with no tools.
+	boot, err := kagent.MaterializeBootstrap(ctx, os.Getenv, os.Setenv, kagent.BootstrapDir)
+	if err != nil {
+		if f != nil {
+			_, _ = io.WriteString(f, fmt.Sprintf("%v\n", err))
+		}
+		return fmt.Errorf("a2a server: %w", err)
+	}
+	if logger != nil && boot.Source != "" {
+		logger.Log(ctx, slog.LevelInfo, "a2a kagent configuration: "+boot.Source, "revision", boot.Revision)
+	}
+
 	model, baseURL := resolveA2AModel(flagModel, flagURL, os.Getenv, logger)
 	system := flagSystem
 	if system == "" {
@@ -111,6 +128,14 @@ func runA2AServer(cmd *cobra.Command, _ []string) error {
 		}
 		defer func() { _ = store.Close() }()
 		tasks = store
+		// The dial is lazy, so a target this process cannot use does not fail
+		// here: it fails on the first turn with a message from the gRPC
+		// transport. Recording the target makes that failure traceable to the
+		// variable that produced it.
+		if logger != nil {
+			logger.Log(ctx, slog.LevelInfo, "a2a task store: "+kagent.NormalizeAddress(tasksURL),
+				"source", "env KAGENT_TASK_STORE_ADDRESS", "configured", tasksURL)
+		}
 	}
 
 	if err := a2aserver.Serve(ctx, a2aserver.ServeConfig{

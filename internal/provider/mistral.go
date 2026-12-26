@@ -72,6 +72,11 @@ func NewMistral(_ context.Context, modelName, apiKey, baseURL, thinkingLevel str
 
 func (m *mistralModel) Name() string { return m.modelName }
 
+// Capabilities reports the zero value: this transport never reads
+// req.Config.ResponseSchema, so a native output schema alongside tools would
+// not reach the API. See anthropicModel.Capabilities.
+func (m *mistralModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
 func (m *mistralModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
 		messages, systemInstruction := oaiContentsToMessages(req.Contents, req.Config)
@@ -243,6 +248,66 @@ func mistralChunksThinking(chunks []mistralContentChunk) string {
 		}
 	}
 	return sb.String()
+}
+
+// mistralChunksText concatenates the answer text carried by a chunk list.
+func mistralChunksText(chunks []mistralContentChunk) string {
+	var sb strings.Builder
+	for _, c := range chunks {
+		if c.Type == "text" {
+			sb.WriteString(c.Text)
+		}
+	}
+	return sb.String()
+}
+
+// mistralReasoningChunks parses content that is a Mistral chunk array carrying
+// at least one thinking chunk, and reports the chunks. ok is false for
+// everything else — a plain answer, bracketed prose, malformed JSON, or an
+// array of "text" chunks alone.
+//
+// The thinking requirement is what makes this safe on the shared OpenAI-
+// compatible path, where the model is not necessarily Mistral. A gateway route
+// may serve any upstream and is free to call the model anything, so the decoder
+// cannot key on the name; nor can it key on "is an array" alone, because a
+// model answering with literal JSON such as
+// [{"type":"text","text":"..."}] is indistinguishable from a chunk array and
+// must be left as the text the model chose to write. Reasoning carried in a
+// chunk array, by contrast, is never a legitimate answer: in the recorded
+// traces every such array had a thinking chunk (11267 thinking-only, 35 mixed,
+// 0 text-only), and Mistral sends the answer as a plain string once thinking
+// ends.
+func mistralReasoningChunks(content string) ([]mistralContentChunk, bool) {
+	chunks, ok := mistralParseContentChunks([]byte(content))
+	if !ok {
+		return nil, false
+	}
+	for _, c := range chunks {
+		if c.Type == "thinking" {
+			return chunks, true
+		}
+	}
+	return nil, false
+}
+
+// mistralReasoningThinking returns the thinking text of a content payload that
+// carries it, or "" — which is the common case, and costs one prefix check.
+func mistralReasoningThinking(content string) string {
+	chunks, ok := mistralReasoningChunks(content)
+	if !ok {
+		return ""
+	}
+	return mistralChunksThinking(chunks)
+}
+
+// mistralReasoningAnswer returns the answer text of a content payload that
+// carries reasoning in a chunk array, leaving every other string untouched.
+func mistralReasoningAnswer(content string) string {
+	chunks, ok := mistralReasoningChunks(content)
+	if !ok {
+		return content
+	}
+	return mistralChunksText(chunks)
 }
 
 // mistralAnswerText recovers the answer text from the content string openai-go
