@@ -119,14 +119,14 @@ var slashCommandSpecs = []slashCommandSpec{
 		desc: "Watch a GitHub PR's checks and fix them until it is green",
 		run:  (*model).handlePRAutofixCommand,
 	},
+	// After /run and /pr-autofix: autocomplete returns the first prefix match, so
+	// "/r" must keep completing to /run.
+	{name: "/retry", desc: "Re-send the prompt of a turn that failed", run: slashCmdBare((*model).handleRetry)},
 	{
 		name: "/sidebar",
 		desc: "Show or hide the right panel (works in SSH where mouse is off)",
 		run:  slashCmdArgs((*model).handleSidebarCommand),
 	},
-	// After /run and /pr-autofix: autocomplete returns the first prefix match, so
-	// "/r" must keep completing to /run.
-	{name: "/retry", desc: "Re-send the prompt of a turn that failed", run: slashCmdBare((*model).handleRetry)},
 	{name: "/goal", desc: "Set a goal and keep taking turns until it is met", run: (*model).handleGoalCommand},
 	{name: "/skills", desc: "List skills (create, load)", run: (*model).handleSkillsCommand},
 	{name: "/skill-list", desc: "List all loaded skills", hidden: true, run: slashCmdBare((*model).handleSkillListCommand)},
