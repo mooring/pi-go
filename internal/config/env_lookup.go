@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/dimetron/pi-go/internal/trust"
 )
 
 // OpenAIAPIKeyFromEnv reads the OpenAI key from PI_API_KEY, then OPENAI_API_KEY.
@@ -71,7 +73,7 @@ func LookupEnvFrom(cwd string, names ...string) (value, source string) {
 // envFileCandidates lists the .env files to consult, nearest first.
 func envFileCandidates(cwd string) []string {
 	var paths []string
-	if p := findNearestProjectFile(cwd, filepath.Join(".pi-go", ".env")); p != "" {
+	if p := findNearestProjectFile(cwd, filepath.Join(".pi-go", ".env")); p != "" && trust.Allowed(p) {
 		paths = append(paths, p)
 	}
 	if p := findNearestProjectFile(cwd, ".env"); p != "" {
