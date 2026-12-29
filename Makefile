@@ -12,11 +12,15 @@
 # container. `make build V=1` adds `-x`, which echoes every underlying tool
 # invocation; use it when the failure is in how a command was assembled, not in
 # what it compiled.
-GO_BUILD_FLAGS := -v $(if $(filter-out 0,$(V)),-x,)
+# Written with != shell assignment, which both GNU make and BSD make
+# (FreeBSD's /usr/bin/make) support — $(if)/$(filter-out) are GNU-only and
+# make the whole file unparseable under BSD make.
+GO_BUILD_FLAGS != if [ -n "$(V)" ] && [ "$(V)" != "0" ]; then echo "-v -x"; else echo "-v"; fi
 
 # Stamped into `pi version`. Kept in a variable so build and install cannot
 # drift into producing differently-stamped binaries.
-GO_LDFLAGS := -X github.com/dimetron/pi-go/internal/cli.BuildTag=$$(git rev-parse --short HEAD 2>/dev/null || echo local)
+BUILD_TAG != git rev-parse --short HEAD 2>/dev/null || echo local
+GO_LDFLAGS := -X github.com/dimetron/pi-go/internal/cli.BuildTag=$(BUILD_TAG)
 
 build: cache-clean
 	go build $(GO_BUILD_FLAGS) -ldflags "$(GO_LDFLAGS)" ./cmd/pi
@@ -114,12 +118,12 @@ e2e: test-e2e
 # so re-runs are comparable. See internal/eval/eval.md for env knobs, the
 # golden baseline flow and the LLM judge.
 eval-run: build
-	PI_EVAL_RUN=1 PI_BINARY=$(abspath ./pi) go test -tags e2e -v -run '^TestEvalRun$$' ./internal/tui/ -timeout 45m
+	PI_EVAL_RUN=1 PI_BINARY=$(CURDIR)/pi go test -tags e2e -v -run '^TestEvalRun$$' ./internal/tui/ -timeout 45m
 
 # Pin the eval starting point at the current HEAD (tag eval/base) and run.
 # Do this once when establishing a baseline, or deliberately to move it.
 eval-pin: build
-	PI_EVAL_RUN=1 PI_EVAL_PIN_BASE=1 PI_EVAL_SAVE_GOLDEN=1 PI_BINARY=$(abspath ./pi) \
+	PI_EVAL_RUN=1 PI_EVAL_PIN_BASE=1 PI_EVAL_SAVE_GOLDEN=1 PI_BINARY=$(CURDIR)/pi \
 		go test -tags e2e -v -run '^TestEvalRun$$' ./internal/tui/ -timeout 45m
 
 # Re-evaluate against the recorded golden baseline, with the LLM judge on.
@@ -127,7 +131,7 @@ eval-pin: build
 PI_EVAL_JUDGE_MODEL ?= claude-sonnet-4-6
 eval-judge: build
 	PI_EVAL_RUN=1 PI_EVAL_BASELINE=eval/golden PI_EVAL_JUDGE_MODEL=$(PI_EVAL_JUDGE_MODEL) \
-		PI_BINARY=$(abspath ./pi) go test -tags e2e -v -run '^TestEvalRun$$' ./internal/tui/ -timeout 45m
+		PI_BINARY=$(CURDIR)/pi go test -tags e2e -v -run '^TestEvalRun$$' ./internal/tui/ -timeout 45m
 
 # Tool-coverage eval: one headless `pi --mode print` scenario per tool family,
 # graded deterministically and rolled up into a coverage matrix over every
@@ -135,12 +139,12 @@ eval-judge: build
 # PI_EVAL_MODEL, PI_EVAL_SCENARIO=<name,...>, PI_EVAL_THINKING, PI_EVAL_TIMEOUT,
 # PI_EVAL_STRICT=1, PI_EVAL_SERIAL=1. See internal/eval/scenarios/README.md.
 eval-tools: build
-	PI_EVAL_TOOLS=1 PI_BINARY=$(abspath ./pi) go test -tags e2e -v -run '^TestEvalTools$$' \
+	PI_EVAL_TOOLS=1 PI_BINARY=$(CURDIR)/pi go test -tags e2e -v -run '^TestEvalTools$$' \
 		./internal/eval/scenarios/ -parallel 4 -timeout 60m
 
 # Same, with the LLM judge grading the suite (PI_EVAL_JUDGE_MODEL to override).
 eval-tools-judge: build
-	PI_EVAL_TOOLS=1 PI_EVAL_JUDGE_MODEL=$(PI_EVAL_JUDGE_MODEL) PI_BINARY=$(abspath ./pi) \
+	PI_EVAL_TOOLS=1 PI_EVAL_JUDGE_MODEL=$(PI_EVAL_JUDGE_MODEL) PI_BINARY=$(CURDIR)/pi \
 		go test -tags e2e -v -run '^TestEvalTools$$' ./internal/eval/scenarios/ -parallel 4 -timeout 60m
 
 # Record a PGO profile: run the tool-coverage eval suite with --cpuprofile on
@@ -159,10 +163,10 @@ eval-tools-judge: build
 # PI_EVAL_SERIAL=1. See .pi-go/skills/pgo/SKILL.md.
 record-pgo: build
 	@mkdir -p tmp/pgo
-	PI_EVAL_TOOLS=1 PI_EVAL_CPU_PROFILE=$(abspath tmp/pgo) PI_BINARY=$(abspath ./pi) \
+	PI_EVAL_TOOLS=1 PI_EVAL_CPU_PROFILE=$(CURDIR)/tmp/pgo PI_BINARY=$(CURDIR)/pi \
 		go test -tags e2e -v -run '^TestEvalTools$$' ./internal/eval/scenarios/ -parallel 4 -timeout 60m
 	@go test -tags e2e -run '^$$' -bench 'BenchmarkRenderMessagesRunningCached|BenchmarkCollapseBlankLines|BenchmarkMatchLexerCached' \
-		-benchtime 2s -cpuprofile $(abspath tmp/pgo)/render.pprof ./internal/tui/
+		-benchtime 2s -cpuprofile $(CURDIR)/tmp/pgo/render.pprof ./internal/tui/
 	@go tool pprof -proto tmp/pgo/*.pprof > cmd/pi/default.pgo
 	@echo "PGO profile written to cmd/pi/default.pgo ($$(ls -la cmd/pi/default.pgo | awk '{print $$5}') bytes)"
 	@rm -rf tmp/pgo
@@ -218,19 +222,14 @@ clean:
 	rm -f pi coverage.out sbom.spdx.json cmd/pi/default.pgo
 
 ## OSX sandbox — pi-sandbox embeds pi-profile.sb, resolves params, tails denial logs automatically
+# uname dispatch lives in the recipe shell, not ifeq/$(shell): those are
+# GNU-make-only and BSD make (FreeBSD) cannot even parse this file with them.
 sandbox-run: install
-ifeq ($(shell uname),Darwin)
-	pi-sandbox --model glm-5.2:cloud
-else
-	pi --model glm-5.2:cloud
-endif
+	@if [ "$$(uname)" = "Darwin" ]; then pi-sandbox --model glm-5.2:cloud; else pi --model glm-5.2:cloud; fi
 
+LAST ?= 1m
 sandbox-log:
-ifeq ($(shell uname),Darwin)
-	/usr/bin/log show --predicate 'eventMessage CONTAINS "sandbox" AND eventMessage CONTAINS "deny"' --last $(or $(LAST),1m) --style compact
-else
-	@echo "sandbox-log is only available on macOS"
-endif
+	@if [ "$$(uname)" = "Darwin" ]; then /usr/bin/log show --predicate 'eventMessage CONTAINS "sandbox" AND eventMessage CONTAINS "deny"' --last $(LAST) --style compact; else echo "sandbox-log is only available on macOS"; fi
 
 # fetch-models: regenerate the embedded per-provider model catalogs under
 # internal/provider/modeldata/ from live provider APIs. Providers without an
