@@ -22,9 +22,17 @@ GO_BUILD_FLAGS != if [ -n "$(V)" ] && [ "$(V)" != "0" ]; then echo "-v -x"; else
 BUILD_TAG != git rev-parse --short HEAD 2>/dev/null || echo local
 GO_LDFLAGS := -X github.com/dimetron/pi-go/internal/cli.BuildTag=$(BUILD_TAG)
 
+# Auto-detect FreeBSD: ebitengine/purego (via hugot/gomlx embeddings) does
+# not compile there with CGO_ENABLED=0 — its fakecgo package uses
+# //go:cgo_export_dynamic, which needs cgo-generated code. Force
+# CGO_ENABLED=1 on FreeBSD unless the caller set it explicitly. Detected
+# via != shell assignment so both GNU make and BSD make parse this file;
+# no make-flavor detection or gmake re-exec needed anywhere in it.
+GO_ENV != if [ "$$(uname -s)" = "FreeBSD" ] && [ -z "$$CGO_ENABLED" ]; then echo "CGO_ENABLED=1"; fi
+
 build: cache-clean
-	go build $(GO_BUILD_FLAGS) -ldflags "$(GO_LDFLAGS)" ./cmd/pi
-	go build $(GO_BUILD_FLAGS) ./cmd/pi-sandbox
+	$(GO_ENV) go build $(GO_BUILD_FLAGS) -ldflags "$(GO_LDFLAGS)" ./cmd/pi
+	$(GO_ENV) go build $(GO_BUILD_FLAGS) ./cmd/pi-sandbox
 
 # Clean the golangci-lint cache before building. The pre-commit hook runs
 # golangci-lint, and a full lint cache (hundreds of MB) can fill the disk and
